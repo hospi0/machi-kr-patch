@@ -1,0 +1,244 @@
+# 장 하나(글꼴 하나를 같이 쓰는 대본들) → 한글 SNB·GSF.  python tools/build.py 1 U U1 U2 U3  → {OUT}/
+import sys,os,glob,json,collections; sys.path.insert(0,'tools')
+import units as U,asm,check,put,kfont,gsf,labels,pe16
+from fontTools.ttLib import TTFont
+CM=TTFont('C:/claude/utils/font/nanum-gothic/NanumGothicBold.ttf').getBestCmap()
+check.R=302                                  # 게임은 x+폭+2>303 이면 접음
+CH=check.CH; FIX=222; OUT=os.environ.get('MACHI_OUT','work/out')
+def starts(t,F):
+    """원본 {1E} 토큰 번호 → (시작x, 끝x, 앞뒤 줄과 시작이 같은 묶음인가)"""
+    r=[]; cur=None
+    for i,k in enumerate(t):
+        if isinstance(k[0],tuple):
+            m=k[0][1]
+            if m==0x1E: v=int.from_bytes(k[1],'big'); cur=[i,v,v]; r.append(cur)
+            elif m in(0x14,0x20): cur=None
+        elif k[0]=='t' and cur: cur[2]+=F[k[1]][0]+1+(5 if k[1]==1 else 0)
+    r=[x for x in r if x[2]>x[1]]
+    out={}; q=0
+    while q<len(r):
+        e=q+1
+        while e<len(r) and r[e][1]==r[q][1] and r[e][0]-r[e-1][0]<60: e+=1
+        c=[(x[1]+x[2])/2 for x in r[q:e]]
+        for x in r[q:e]: out[x[0]]=(x[1],x[2],max(c)-min(c)>6)     # 시작은 같고 가운데가 다르면 들여쓰기 묶음
+        q=e
+    return out
+def place(S,i,w):
+    """한글 줄 폭 w 의 시작 자리: 같은 자리에서 시작하는 묶음은 그대로(들여쓰기), 외줄은 원본 가운데에 맞춤"""
+    x0,x1,blk=S[i]
+    if blk or 16+w>302: return x0
+    return max(16,min(302-w,round((x0+x1)/2-w/2)))
+def trans():
+    tr={}
+    for p in glob.glob('data/ko/*.tsv'):
+        f=os.path.basename(p); J=put.rd('data/jp/'+f)
+        for i,k in put.rd(p).items(): tr[J[i]]=(k,f[:-4]+'.'+i)
+    return tr
+def cutof(k,key):
+    c=CH.get(key)
+    if c is None: return 0
+    seen=0
+    for q,ch in enumerate(k):
+        if ch in '@/|_[]':
+            seen+=1
+            if seen>c[0]: return q
+    return len(k)
+def lay(k,hs,cut,x0=None,S={},mv=None,cv=()):
+    """→ [기호] : ('t',글자,높이) | 표시글자 | 'W'(접은 자리 줄바꿈). 접힌 자리의 빈칸은 버림
+    x0·lf = {1E} 토큰 번호, cv = '@'·'[' 차례의 명령. {1E:x} 로 시작한 줄이 접히면 새 줄도 x 에서('X',x)"""
+    hs=list(hs); h=19; segs=[]; cur=[]; brk=None; at=0; ci=iter(cv); lf=x0
+    for q,c in enumerate(k+'\0'):
+        if c in '/_\0': segs.append((brk,cur,at,lf)); brk=c; cur=[]; at=q+1; lf=None; continue
+        if c in '@[':
+            m=next(ci,None)
+            if m and m[0]==0x1E and m[2] in S:
+                if any(isinstance(x,tuple) and x[1]!='　' for x in cur): segs.append((brk,cur,at,lf)); brk=''; cur=[]; at=q
+                lf=m[2]
+        if c=='<': h=hs.pop(0) if hs else 23
+        elif c=='>': h=19
+        elif c in '@[]|': cur.append(c)
+        else: cur.append(('t',c,h if c!='　' else 19))
+    L=[]                                       # 줄: [앞 줄바꿈, 기호들]
+    for b,s,at,lf in segs:
+        ch=[(x[1],x[2]) for x in s if isinstance(x,tuple)]
+        if lf is not None:
+            i_=lf; e_=len(ch)
+            while e_ and ch[e_-1][0] in ' 　': e_-=1          # 줄 끝 빈칸은 폭에서 뺌
+            lf=place(S,i_,sum(check.adv(*g) for g in ch[:e_])); mv[i_]=lf
+        w=check.wrap(ch,lf if lf is not None else check.CL if cut and at<cut else check.L)
+        it=iter(s); buf=[]; first=True
+        def take(n_c):
+            out=[]
+            for x in it:
+                if isinstance(x,tuple):
+                    if (x[1],x[2])!=n_c:
+                        assert x[1]==' ',(x,n_c); continue
+                    out.append(x); return out
+                out.append(x)
+            raise AssertionError('글자 어긋남')
+        for l in w:
+            r=[]
+            for g in l: r+=take(g)
+            L.append([b if first else ('W' if lf is None else ('X',lf)),r,[(c,h) for c,h in l]]); first=False
+        L[-1][1]+=[x for x in it if not isinstance(x,tuple)]
+    r=[x[2] for x in L]
+    while len(r)>1 and not r[-1]: r.pop()
+    for q in range(len(r)-1,0,-1):
+        if check.over(r) and not r[q] and not r[q-1]:
+            b,m,_=L.pop(q); del r[q]; L[q-1][1]+=(['|'] if b=='/' else [])+m
+    out=[]
+    for b,m,_ in L: out+=([b] if b else [])+m
+    return out
+def merge(seq,h0=None):
+    """글자 바로 뒤 빈칸을 한 칸 그림으로 묶음(폭·모양 같음, 대본 바이트만 줄어듦)"""
+    out=[]
+    for x in seq:
+        if isinstance(x,tuple) and x[0]=='t' and x[1]==' ' and out and isinstance(out[-1],tuple) and out[-1][0]=='t' and len(out[-1][1])==1 and out[-1][2]==x[2]==19 and ord(out[-1][1]) in CM and out[-1][1] not in ' 　': out[-1]=('t',out[-1][1]+' ',19)
+        elif x==('t','…',19) and out and out[-1]==x: out[-1]=('t','……',19)
+        else: out.append(x)
+    return out
+def screens(t,tg,skip=lambda i:False,pick=None):
+    """실제 줄 간격(04 값+5, 다음 쪽까지 이어짐)으로 흘려 봄: 198 을 넘으면 게임이 기다리지 않고 화면을 지움(0x06015EEC)
+    → (쪽으로 바꿀 대기 자리, 대기를 끼울 줄바꿈 자리, 선택지라 못 고친 자리)"""
+    y=20; LH=16; w=None; ch=False; A=set(); B=set(); C=[]; cand=[]      # cand = 이 화면의 줄바꿈 자리(pick 이 끊기 좋은 곳을 고름)
+    for i,k in enumerate(t):
+        if i in tg: y=20; w=None; ch=False; cand=[]
+        if not isinstance(k[0],tuple): continue
+        m=k[0][1]
+        if m==4: LH=k[1][0]
+        elif m==0x20: y=20; w=None; ch=False; cand=[]
+        elif m==0x1F: y=int.from_bytes(k[1],'big'); w=None; cand=[]
+        elif m==0x11: ch=True; w=None; cand=[]
+        elif m==0x12: ch=False
+        elif m==0x14:
+            wait=isinstance(t[i-1][0],tuple) and t[i-1][0][1]==0x1B; y+=LH+5
+            if y>198:
+                if not wait and not skip(i):
+                    if ch: C.append(i); y=20
+                    elif w is not None: A.add(w[0]); y=20+y-w[1]
+                    else:
+                        c,cy=pick(cand,i,y) if pick else (i,y); B.add(c); y=20+y-cy
+                else: y=20
+                w=None; cand=[]
+            elif not wait and not ch: cand.append((i,y))
+            if wait and not ch: w=(i-1,y)
+    return A,B,C
+def chapter(d,g,names):
+    r=_chapter(d,g,names)
+    if max(r.values())>102944: print('→ 글자+빈칸 묶어 다시'); r=_chapter(d,g,names,True); assert max(r.values())<=102944,('대본 한도 넘음',r)
+    return r
+def _chapter(d,g,names,lig=False):
+    tr=trans(); src=[]; cnt=collections.Counter(); st=collections.Counter()
+    for nm in names:
+        h,t,bad=asm.load(open(f'work/orig{d}/{nm}.SNB','rb').read()); assert not bad
+        t0,f,cm,pg=U.pages(d,nm); assert [x[:2] for x in t0]==[x[:2] for x in t]
+        P=[]; S=starts(t,f); mv={}
+        for a,b in pg:
+            s,cmds,hs=U.show(t,f,cm,a,b); k,key=tr[s]; cut=cutof(k,key); sp=check.split(k,cut,hs) or [k]      # 나눌 자리 없음 = 원문부터 화면보다 긴 연출 쪽(recheck 가 걸러 둠)
+            seq=[]; n=0; m0=0; x0=None; i=a-1
+            cv=[(t[i_][0][1],t[i_][1],i_) if isinstance(t[i_][0],tuple) else (0,b'',i_) for i_ in cmds]
+            while i>=0 and t[i][0]!='t' and not(isinstance(t[i][0],tuple) and t[i][0][1] in(0x14,0x20)):
+                if isinstance(t[i][0],tuple):
+                    if t[i][0][1]==0x1E and x0 is None and i in S: x0=i
+                i-=1
+            for q,x in enumerate(sp):
+                seq+=(['P'] if q else [])+lay(x,hs[n:],cut if q==0 else 0,x0 if q==0 else None,S,mv,cv[m0:]); n+=x.count('<'); m0+=x.count('@')+x.count('['); st['이어받음']+=sum(isinstance(z,tuple) and z[0]=='X' for z in seq[-len(seq):]) if q==len(sp)-1 else 0; st['나눔']+=q>0
+            if lig: seq=merge(seq)
+            cnt.update((x[1],x[2]) for x in seq if isinstance(x,tuple) and x[0]=='t'); P.append((a,b,seq,cmds))
+        for i,v in mv.items(): t[i]=(t[i][0],v.to_bytes(2,'big'),t[i][2],t[i][3])
+        src.append((nm,h,t,P))
+    # 번호: 고정 문구 글자(모든 장 같은 칸) → 자주 쓰는 순으로 빈 한 바이트 칸 → 240번부터 두 바이트
+    ID={(c,19):i for c,i in labels.FIXED.items()}; one=iter(labels.REST); nx=0xF0
+    if g=='K5':
+        for c in pe16.CHARS:
+            if (c,19) not in ID: ID[(c,19)]=next(one)      # 범인 이름 글자판
+    for x,_ in cnt.most_common():
+        if x in ID: continue
+        i=next(one,None)
+        if i is None: i=nx; nx+=1
+        ID[x]=i
+    json.dump({i:x[0] for x,i in ID.items()},open(f'{OUT}/{g}.ids.json','w',encoding='utf-8'),ensure_ascii=False)
+    json.dump([[c,h,i] for (c,h),i in ID.items()],open(f'{OUT}/{g}.map.json','w',encoding='utf-8'),ensure_ascii=False)
+    np=__import__('numpy'); F=gsf.load(f'work/orig{d}/{g}.GSF'); cm=U.C[f'{d}{g}']; O=lambda i: np.frombuffer(F[i][2],'u1').reshape(F[i][1],F[i][0]); alt=[]
+    gl=[O(i) for i in range(0xF0)]+[None]*(nx-0xF0); blank=np.zeros((1,1),'u1')
+    for i in labels.FREE: gl[i]=blank
+    for (c,h),n in ID.items():
+        if len(c)==2: a,b=(kfont.glyph(z,h)[0] for z in c); gl[n]=np.hstack([a,np.zeros((a.shape[0],1),'u1'),b])      # 폭 = 두 칸 나아감 합과 같음
+        elif ord(c) in CM or c in ' 　' or c in kfont.ROT: gl[n]=kfont.glyph(c,h)[0]
+        else:
+            i=next((i for i,x in enumerate(cm) if x==c and F[i][1]==h),None)
+            if i is None: i=next((i for i,x in enumerate(cm) if x==c),None)
+            alt.append((c,h,i)); assert i is not None,('글꼴에 없음',c,h); gl[n]=O(i)
+    gb=kfont.gsf_bytes(gl); open(f'{OUT}/{g}.GSF','wb').write(gb); D=gsf.load(f'{OUT}/{g}.GSF')
+    assert all((x[0],x[1],x[2])==(y.shape[1],y.shape[0],y.tobytes()) for x,y in zip(D,gl)); assert len(gb)<=245760
+    print(g,'글꼴',len(gl),'자',len(gb),'원본',os.path.getsize(f'work/orig{d}/{g}.GSF'),'원본 그림 빌림',alt)
+    T=lambda m,a=b'':((0,m),a,[],None); res={}
+    for nm,h,t,P in src:
+        new=[]; mp={}; pos=0
+        for a,b,seq,cmds in P:
+            for i in range(pos,a): mp[i]=len(new); new.append(t[i])
+            mp[a]=len(new); ci=iter(cmds)
+            for x in seq:
+                if isinstance(x,tuple) and x[0]=='X': new+=[T(0x14),T(0x1E,x[1].to_bytes(2,'big'))]
+                elif isinstance(x,tuple): new.append(('t',ID[(x[1],x[2])],[],None))
+                elif x=='/': new+=[T(0x1B),T(0x14)]
+                elif x=='|': new.append(T(0x1B))
+                elif x in '_W': new.append(T(0x14))
+                elif x=='P': new.append(T(0x20))
+                elif x==']': new.append(T(6))
+                else: new.append(t[next(ci)])
+            assert next(ci,None) is None,(nm,a); pos=b
+        for i in range(pos,len(t)+1):
+            mp[i]=len(new)
+            if i<len(t): new.append(t[i])
+        # 줄 간격이 큰 구간의 넘침: 앞선 대기를 쪽 넘김으로(원본도 넘치는 연출 쪽은 그대로)
+        T0={l for _,l in h if l is not None}|{l for x in t for _,l in x[2] if l is not None}; X=screens(t,T0); X=X[0]|X[1]|set(X[2])
+        un=sorted((mp[a],any(a<=i<=b for i in X)) for a,b,_,_ in P); ks=[u for u,_ in un]; bi=__import__('bisect').bisect_right
+        nv={v:k[0] for k,v in ID.items()}
+        def blank(i,st):      # i 줄바꿈의 앞/뒤 줄에 보이는 글자가 없음(«끝» 화면을 밀어 올리는 빈 줄)
+            i+=st
+            while 0<=i<len(new) and new[i][0] not in((0,0x14),(0,0x20)):
+                if new[i][0]=='t' and nv.get(new[i][1],'?') not in ' 　': return False
+                i+=st
+            return True
+        def prv(i):           # 앞 줄바꿈 자리(없으면 None)
+            i-=1
+            while i>=0 and new[i][0]!=(0,0x14):
+                if new[i][0]==(0,0x20): return None
+                i-=1
+            return i if i>=0 else None
+        def last(i):
+            i-=1
+            while i>=0 and (new[i][0]!='t' or nv.get(new[i][1],'?') in ' 　'): i-=1
+            return nv.get(new[i][1],'?')[-1] if i>=0 else ''
+        def pick(cand,i,y):   # 문장 끝 > 쉼표 > 두 줄 앞. 새 쪽에 두 줄 이상 남게
+            if blank(i,-1) or blank(i,1): return i,y
+            c=[x for x in cand[-4:] if not blank(x[0],-1) and not blank(x[0],1)]
+            for cs in ('.!?」』…',','):
+                g=[x for x in c+[(i,y)] if last(x[0])[-1:] in tuple(cs)]
+                if g: return g[-1]
+            return c[-1] if c else (i,y)
+        A,B,C=screens(new,{mp[l] for l in T0},lambda i:bool(un) and un[max(0,bi(ks,i)-1)][1],pick)
+        B={i for i in B if not blank(i,1) and not(blank(i,-1) and (prv(i) is None or blank(prv(i),-1)))}
+        out=[]; rm=[]
+        if os.environ.get('MACHI_DBG'):
+            for i in sorted(B): print('대기@',nm,''.join(nv.get(x[1],'?') if x[0]=='t' else '/' if x[0]==(0,0x14) else '#' if x[0]==(0,0x20) else '|' if x[0]==(0,0x1B) else '' for x in new[max(0,i-150):i])[-75:],'▲',''.join(nv.get(x[1],'?') if x[0]=='t' else '/' if x[0]==(0,0x14) else '' for x in new[i:i+30]))
+        for i,x in enumerate(new):
+            rm.append(len(out))
+            if i in A: out.append(T(0x20)); continue
+            if i-1 in A: assert x[0]==(0,0x14); continue
+            if i in B: assert x[0]==(0,0x14); out.append(T(0x20)); continue      # 기다렸다 지우고 새 쪽
+            out.append(x)
+        rm.append(len(out)); mp={k:rm[v] for k,v in mp.items()}; new=out; st['줄 간격 쪽']+=len(A); st['대기 끼움']+=len(B); st['선택지 넘침']+=len(C)
+        new=[(k,a,[(s,None if l is None else mp[l]) for s,l in q],o) for k,a,q,o in new]
+        b=asm.save([(v,None if l is None else mp[l]) for v,l in h],new); open(f'{OUT}/{nm}.SNB','wb').write(b)
+        # 되읽기: 명령 차례·글자·위치값
+        h2,t2,bad=asm.load(b); assert not bad,bad[:3]
+        z=lambda t:[(k,a if not q else None) for k,a,q,o in t if k!='nop']; assert z(new)==z(t2)
+        c=lambda t:[x[0][1] for x in t if isinstance(x[0],tuple) and x[0][1] not in(0x14,0x1B,0x20,0x1E)]; assert c(t)==c(t2)
+        
+        if len(b)>102944: print('★대본 한도 넘음',nm,len(b),len(b)-102944)
+        res[nm]=len(b); print(nm,len(b),'원본',os.path.getsize(f'work/orig{d}/{nm}.SNB'))
+    print('나눈 쪽',st['나눔'],'줄 간격 때문에 더 나눔',st['줄 간격 쪽'],'대기 끼움',st['대기 끼움'],'선택지 넘침',st['선택지 넘침'],'시작 자리 이어받은 줄',st['이어받음']); return res
+if __name__=='__main__':
+    os.makedirs(OUT,exist_ok=True); chapter(int(sys.argv[1]),sys.argv[2],sys.argv[3:])
