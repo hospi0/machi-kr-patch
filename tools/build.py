@@ -123,6 +123,54 @@ def screens(t,tg,skip=lambda i:False,pick=None):
             elif not wait and not ch: cand.append((i,y))
             if wait and not ch: w=(i-1,y)
     return A,B,C
+def hidden(nm,t,new,nv,tg):
+    """{41}(글자 층 숨김)~{42}(서서히 나타냄) 사이에 우리가 끼운 {20} 은 «안 보이는 쪽»에서 단추를 기다리게 함(배드 엔딩 힌트 앞 쪽이 안 보임, 12-27 제보)
+    → 원본 «끝» 화면과 같은 차례 {42}{44}{20}{41} 로 바꾸고, 뒤쪽 빈 줄(되돌아가기 앞은 늘 아홉 줄이라 줄 수는 유지)의 전각 빈칸을 빼 바이트 수를 그대로 둠(책갈피 위치 보존)"""
+    M=lambda x: x[0][1] if isinstance(x[0],tuple) else None; T=lambda m,a=b'':((0,m),a,[],None); NOP=('nop',b'',[],None)
+    def reg(t):
+        r=[]; s=None
+        for i,x in enumerate(t):
+            m=M(x)
+            if m==0x41: s=i
+            elif m==0x13: s=None
+            elif m==0x42 and s is not None: r.append((s,i)); s=None
+        return r
+    size=lambda q: sum(1 if x[0]=='nop' else len(asm.enc(x[1])) if x[0]=='t' else 2+len(x[1]) for x in q)
+    A,B=reg(t),reg(new); assert len(A)==len(B),(nm,len(A),len(B)); ed={}; grid=0; done=0
+    for (s,e),(u,v) in zip(A,B):
+        o=sum(M(x)==0x20 for x in t[s:e]); P=[i for i in range(u,v) if M(new[i])==0x20]
+        if len(P)<=o: continue
+        assert o==0 and len(P)==1,(nm,u,P); i=P[0]; done+=1
+        if sum(M(x)==0x1E for x in new[u:v])>20:      # 글자마다 자리를 정한 표(폭파 예고문): 원본과 줄 수가 같아 나눌 필요 없음
+            ed[i]=[NOP,NOP]; L=lambda t,a,b: [q for q in range(max(q for q in range(a,b) if M(t[q])==0x14),b) if M(t[q])==0x1E]
+            for q,w in zip(L(t,s,e),L(new,u,v),strict=True): ed[w]=[T(0x1E,t[q][1])]      # 마지막 줄(영문) 자리는 원본대로
+            continue
+        sp=new[v][1]; pg=[T(0x42,sp),T(0x44,sp),T(0x20),T(0x41,b'\x01')]; j=i-1; add=size(pg)
+        while M(new[j]) is None and nv.get(new[j][1],'?') not in '.!?': j-=1
+        if j<i-1 and M(new[j]) is None:      # 줄 가운데 문장 끝에서 나누고 뒤 문장은 다시 접음
+            sq=new[j+1]; assert nv[sq[1]]==' '; q=[sq if M(x) in(0x14,0x20) else x for x in new[j+2:v]]; assert all(x[0]=='t' for x in q)
+            tx=[(nv[x[1]],19) for x in q]; w=check.wrap(tx); o2=[]; z=0
+            for n_,l in enumerate(w):
+                if n_: o2.append(T(0x14)); z+=nv[q[z][1]]==' '
+                o2+=q[z:z+len(l)]; z+=len(l)
+                while o2[-1][0]=='t' and nv[o2[-1][1]]==' ': o2.pop()
+            for z in range(j+1,v): ed[z]=[]
+            ed[j+1]=pg+o2; add=size(ed[j+1])-size(new[j+1:v])
+        else:
+            ed[i]=pg; add-=2
+            if M(new[i+1])==0x14: ed[i+1]=[]; add-=2
+        k=v
+        while M(new[k])!=0x13: k+=1; assert k<v+60 and k not in tg
+        while add>0:
+            k-=1
+            assert k>v
+            if M(new[k])==0x14 and new[k-1][0]=='t' and nv[new[k-1][1]]=='　': ed[k-1]=[]; add-=1
+        ed[v+1]=[new[v+1]]+[NOP]*-add; assert M(new[v+1])==0x44
+    out=[]; rm=[]
+    for i,x in enumerate(new): rm.append(len(out)); out+=ed.get(i,[x])
+    rm.append(len(out)); assert size(out)==size(new),(nm,size(out),size(new))
+    if done: print('숨은 쪽 고침',nm,done)
+    return out,rm
 def chapter(d,g,names):
     r=_chapter(d,g,names)
     if max(r.values())>102944: print('→ 글자+빈칸 묶어 다시'); r=_chapter(d,g,names,True); assert max(r.values())<=102944,('대본 한도 넘음',r)
@@ -229,13 +277,15 @@ def _chapter(d,g,names,lig=False):
             if i-1 in A: assert x[0]==(0,0x14); continue
             if i in B: assert x[0]==(0,0x14); out.append(T(0x20)); continue      # 기다렸다 지우고 새 쪽
             out.append(x)
-        rm.append(len(out)); mp={k:rm[v] for k,v in mp.items()}; new=out; st['줄 간격 쪽']+=len(A); st['대기 끼움']+=len(B); st['선택지 넘침']+=len(C)
+        rm.append(len(out)); mp={k:rm[v] for k,v in mp.items()}; new=out; new,rm=hidden(nm,asm.load(open(f'work/orig{d}/{nm}.SNB','rb').read())[1],new,nv,{mp[l] for l in T0}); mp={k:rm[v] for k,v in mp.items()}; st['줄 간격 쪽']+=len(A); st['대기 끼움']+=len(B); st['선택지 넘침']+=len(C)
         new=[(k,a,[(s,None if l is None else mp[l]) for s,l in q],o) for k,a,q,o in new]
         b=asm.save([(v,None if l is None else mp[l]) for v,l in h],new); open(f'{OUT}/{nm}.SNB','wb').write(b)
         # 되읽기: 명령 차례·글자·위치값
         h2,t2,bad=asm.load(b); assert not bad,bad[:3]
         z=lambda t:[(k,a if not q else None) for k,a,q,o in t if k!='nop']; assert z(new)==z(t2)
-        c=lambda t:[x[0][1] for x in t if isinstance(x[0],tuple) and x[0][1] not in(0x14,0x1B,0x20,0x1E)]; assert c(t)==c(t2)
+        c=lambda t,no=(): [x[0][1] for x in t if isinstance(x[0],tuple) and x[0][1] not in(0x14,0x1B,0x20,0x1E,*no)]
+        if nm in('Y1','B1','I1'): H=(0x41,0x42,0x44); assert c(t,H)==c(t2,H) and len(c(t2))==len(c(t))+3      # hidden() 이 넣은 세 명령
+        else: assert c(t)==c(t2)
         
         if len(b)>102944: print('★대본 한도 넘음',nm,len(b),len(b)-102944)
         res[nm]=len(b); print(nm,len(b),'원본',os.path.getsize(f'work/orig{d}/{nm}.SNB'))
