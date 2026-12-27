@@ -278,6 +278,9 @@ def _chapter(d,g,names,lig=False):
             if i in B: assert x[0]==(0,0x14); out.append(T(0x20)); continue      # 기다렸다 지우고 새 쪽
             out.append(x)
         rm.append(len(out)); mp={k:rm[v] for k,v in mp.items()}; new=out; new,rm=hidden(nm,asm.load(open(f'work/orig{d}/{nm}.SNB','rb').read())[1],new,nv,{mp[l] for l in T0}); mp={k:rm[v] for k,v in mp.items()}; st['줄 간격 쪽']+=len(A); st['대기 끼움']+=len(B); st['선택지 넘침']+=len(C)
+        LB={mp[l] for l in T0}
+        for i in range(1,len(new)):      # 팁 낱말 바로 뒤 줄바꿈은 낱말 밖으로(밑줄 끝 자리)
+            if new[i][0] in((0,6),(0,0xD)) and new[i-1][0]==(0,0x14) and i not in LB: new[i-1],new[i]=new[i],new[i-1]; st['낱말 뒤 줄바꿈']+=1
         new=[(k,a,[(s,None if l is None else mp[l]) for s,l in q],o) for k,a,q,o in new]
         b=asm.save([(v,None if l is None else mp[l]) for v,l in h],new); open(f'{OUT}/{nm}.SNB','wb').write(b)
         # 되읽기: 명령 차례·글자·위치값

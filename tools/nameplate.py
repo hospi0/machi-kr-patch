@@ -32,7 +32,21 @@ def exe(b):
     for a in(0x600B378,0x600DAEE,0x600ED4E): _set(b,a-D,'E515','E513')                    # 책갈피 쪽 월 21→19, 일 57→54
     for a in(0x600B36E,0x600DAFC,0x600ED68): _set(b,a-D,'E539','E536')
     _set(b,0x6016116-D,'00DD',f'00{DOT:02X}')      # 영문 문구의 마침표: 0xDD 는 본문 한글이 차지함(«...»이 «해해해»)
+    b[0x6015EEC-D:0x6015F3C-D]=newline(bytes(b[0x6015EEC-D:0x6015F3C-D]))
     return bytes(b)
+def newline(old):
+    """줄바꿈 함수 0x06015EEC 를 제자리에서 다시 씀: 하는 일은 같고 «앞 줄 글자 끝»(84C8)을 84CE 에도 적음.
+    두 줄에 걸친 팁 낱말의 첫 줄 밑줄은 84CE 까지 긋는데, 원본은 자동 줄넘김 때만 적어서 우리가 넣은 줄바꿈에서는 옛 값(보통 302)이 남음(12-27 제보)"""
+    assert old[:8]==bytes.fromhex('2FE64F22D20CD10D') and old[56:80].hex()=='060d84d8060d84d0060d84c4060d84c6060d84d206015e98'
+    c=('2FE6 4F22 6EF3 D30C'          # r3 = 060D84C0
+       ' 8534 8137'                   # 84C8 → 84CE
+       ' 8538 813C'                   # 왼쪽(84D0) → x(84D8)
+       ' 8436 610C 8532 7005 301C 8132 620D'   # y(84C4) += 5 + 줄 높이(84C6)
+       ' 8539 610D 3216 8B02'         # 아래끝(84D2)을 넘으면
+       ' D105 410B 0009'              # 화면 지움 06015E98
+       ' 6FE3 4F26 000B 6EF6')
+    c=bytes.fromhex(c.replace(' ','')); assert len(c)==52
+    r=c+b'\0\x09'*2+bytes.fromhex('060D84C006015E98'); return r+b'\0\x09'*((80-len(r))//2)
 def font(gl,org):
     """글자 그림 목록에 이름 10장과 원본 마침표를 넣음. org = 원본 글꼴 그림"""
     for i,n in zip(IDS,NAMES): gl[i]=glyph(n)
