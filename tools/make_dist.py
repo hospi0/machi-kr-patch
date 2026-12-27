@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 r"""사운드 노벨 마치 배포 묶음 — dist/Machi_KR_<VER>/ + zip. 검증: 원본 → xdelta 적용 → md5 = 빌드 결과.   python tools/make_dist.py"""
 import hashlib,os,shutil,subprocess,sys,zipfile,glob
+sys.path.insert(0,'C:/claude/utils'); import readme_head
 from concurrent.futures import ThreadPoolExecutor
 VER='v0.9'; NAME='Machi_KR_'+VER; X=r'C:\claude\utils\xdelta.exe'; ROMS='D:/hospi/My Documents/한글패치/SS/ss/'; D='dist/'+NAME
 T=[]
@@ -12,10 +13,10 @@ def md5(p):
     return h.hexdigest().upper()
 def one(t):
     d,o,n,b,x=t; subprocess.run([X,'-e','-9','-f','-B','268435456','-s',o,b,f'{D}/{x}'],check=True); tmp=f'work/chk{d}.bin'; subprocess.run([X,'-d','-f','-B','268435456','-s',o,f'{D}/{x}',tmp],check=True); m=md5(tmp); os.remove(tmp); assert m==md5(b); return md5(o),m
-README='''사운드 노벨 마치(街) (세가 새턴 일본판 2장) 한글 패치 {ver}
+README='''{heads}사운드 노벨 마치(街) (세가 새턴 일본판 2장) 한글 패치 {ver}
 ============================================================
 
-{heads}
+
 [ 적용 방법 ]
 
   1) 갖고 계신 원본의 (Track 1).bin 을 이 폴더에 복사 (두 장 모두)
@@ -47,7 +48,7 @@ README='''사운드 노벨 마치(街) (세가 새턴 일본판 2장) 한글 패
 if __name__=='__main__':
     shutil.rmtree(D,ignore_errors=True); os.makedirs(D)
     with ThreadPoolExecutor(2) as ex: M=list(ex.map(one,T))
-    heads=''.join(f'[ 디스크 {t[0]} ]\n\n2개의 트랙으로 이루어진 {t[2]} 의\n트랙 1번에 패치하시면 됩니다.\n\n원본md5 : {o}\n패치md5 : {k}\n\n\n' for t,(o,k) in zip(T,M)); r=README.format(ver=VER,heads=heads)
+    heads=readme_head.head([(2,t[2],1,o,k) for t,(o,k) in zip(T,M)]); r=README.format(ver=VER,heads=heads); readme_head.check(r,2)
     blk=''.join(f'if exist "%~dp0{t[2]}" (\n  "%XD%" -d -f -B 268435456 -s "%~dp0{t[2]}" "%~dp0{t[4]}" "%~dp0{t[2][:-4]} [KR].bin"\n  if errorlevel 1 (\n    echo   [오류] 디스크 {t[0]} 패치 실패 - 원본이 다를 수 있습니다 - readme 의 원본md5 확인.\n    pause & exit /b 1\n  )\n  echo   디스크 {t[0]}: "{t[2][:-4]} [KR].bin"\n  set DONE=1\n)\n' for t in T)
     bat='@echo off\nchcp 949 >nul\nset "XD=%~dp0xdelta.exe"\nset DONE=0\n'+blk+'\nif "%DONE%"=="0" (\n  echo   [오류] 원본 트랙 파일을 이 폴더에 넣어 주세요 - readme 참고.\n  pause & exit /b 1\n)\necho   완료\npause\n'
     for f,s in(('readme.txt',r),('한글패치_적용.bat',bat)): open(f'{D}/{f}','wb').write(s.replace('\n','\r\n').encode('cp949'))

@@ -1,5 +1,5 @@
 # 원본 트랙 1 사본에 한글 파일 넣기 + 목차(위치·크기) + EDC/ECC.  python tools/disc.py <1|2> <변환 폴더> [dry]   /   python tools/disc.py <1|2> install [허용할 지금 md5…]
-import sys,os,shutil,struct,hashlib,glob,json; sys.path.insert(0,'tools'); import iso,cdmode1,labels,pe16
+import sys,os,shutil,struct,hashlib,glob,json; sys.path.insert(0,'tools'); import iso,cdmode1,labels,pe16,nameplate,gsf,kfont,numpy as np
 d=int(sys.argv[1]); OUT=f'build/disc{d}_track1.bin'
 def md5(p):
     h=hashlib.md5()
@@ -8,7 +8,11 @@ def md5(p):
     return h.hexdigest()
 def files(d,root):
     N={os.path.basename(p):open(p,'rb').read() for e in('GSF','SNB') for p in glob.glob(f'{root}/{d}/*.{e}')}
-    N['0.BIN']=labels.patch(open(f'work/orig{d}/0.BIN','rb').read())
+    for k in [k for k in N if k[-4:]=='.GSF']:      # 인물 이름 10장(이름마다 글자 하나)
+        g=[np.frombuffer(x[2],'u1').reshape(x[1],x[0]) for x in gsf.load(f'{root}/{d}/{k}')]; assert kfont.gsf_bytes(g)==N[k],('왕복 다름',k)
+        N[k]=kfont.gsf_bytes(nameplate.font(g)); assert len(N[k])<=245760
+    b=labels.patch(open(f'work/orig{d}/0.BIN','rb').read()); o=labels.BASE-0x06004000; N['0.BIN']=nameplate.exe(b[:o]+nameplate.table(b[o:o+308])+b[o+308:])
+    N['PE03.SUB']=nameplate.pe03(open(f'work/orig{d}/PE03.SUB','rb').read())
     N['PE16.SUB']=pe16.patch(open(f'work/orig{d}/PE16.SUB','rb').read(),json.load(open(f'{root}/2/K5.map.json',encoding='utf-8')))
     for p in glob.glob('work/pic/*'):      # 아오무시 그림·책 띠(tools/absenc.py)
         if os.path.basename(p) in iso.Disc(d).files: N[os.path.basename(p)]=open(p,'rb').read()
