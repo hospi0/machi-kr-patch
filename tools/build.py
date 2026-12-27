@@ -1,6 +1,6 @@
 # 장 하나(글꼴 하나를 같이 쓰는 대본들) → 한글 SNB·GSF.  python tools/build.py 1 U U1 U2 U3  → {OUT}/
 import sys,os,glob,json,collections; sys.path.insert(0,'tools')
-import units as U,asm,check,put,kfont,gsf,labels,pe16
+import pagefix,units as U,asm,check,put,kfont,gsf,labels,pe16
 from fontTools.ttLib import TTFont
 CM=TTFont('C:/claude/utils/font/nanum-gothic/NanumGothicBold.ttf').getBestCmap()
 check.R=302                                  # 게임은 x+폭+2>303 이면 접음
@@ -291,9 +291,18 @@ def _chapter(d,g,names,lig=False):
         c=lambda t,no=(): [x[0][1] for x in t if isinstance(x[0],tuple) and x[0][1] not in(0x14,0x1B,0x20,0x1E,*no)]
         if nm in('Y1','B1','I1'): H=(0x41,0x42,0x44); assert c(t,H)==c(t2,H) and len(c(t2))==len(c(t))+3      # hidden() 이 넣은 세 명령
         else: assert c(t)==c(t2)
-        
         if len(b)>102944: print('★대본 한도 넘음',nm,len(b),len(b)-102944)
         res[nm]=len(b); print(nm,len(b),'원본',os.path.getsize(f'work/orig{d}/{nm}.SNB'))
+    nv={i:k for k,i in ID.items()}; pair,mk=pagefix.pairer(nv,lambda c: c==' ' or ord(c) in CM and c!='　'); tot=collections.Counter()
+    for nm in res:      # 팁에서 돌아갈 쪽·쪽 시작 짝수 자리(12-27 제보 7)
+        p=f'{OUT}/{nm}.SNB'; b,q=pagefix.fix(open(f'work/orig{d}/{nm}.SNB','rb').read(),open(p,'rb').read(),pair); open(p,'wb').write(b); res[nm]=len(b); tot.update(q)
+    assert max(res.values())<=102944 or not lig,res
+    for k in mk:
+        n=max(ID.values())+1 if max(ID.values())>=0xF0 else 0xF0; assert n==len(gl) and nv[n]==k; ID[k]=n
+        z=[kfont.glyph(c,19)[0] for c in k[0]]; gl.append(np.hstack([x for a in z for x in(a,np.zeros((a.shape[0],1),'u1'))][:-1]))
+    gb=kfont.gsf_bytes(gl); assert len(gb)<=245760; open(f'{OUT}/{g}.GSF','wb').write(gb); D=gsf.load(f"{OUT}/{g}.GSF"); assert len(D)-len(gl) in(0,1) and all((x[0],x[1],x[2])==(y.shape[1],y.shape[0],y.tobytes()) for x,y in zip(D,gl))
+    json.dump({i:x[0] for x,i in ID.items()},open(f'{OUT}/{g}.ids.json','w',encoding='utf-8'),ensure_ascii=False); json.dump([[c,h,i] for (c,h),i in ID.items()],open(f'{OUT}/{g}.map.json','w',encoding='utf-8'),ensure_ascii=False)
+    print('쪽 시작 맞춤',dict(tot),'묶은 글자',len(mk),'글꼴',len(gl),'자',len(gb))
     print('나눈 쪽',st['나눔'],'줄 간격 때문에 더 나눔',st['줄 간격 쪽'],'대기 끼움',st['대기 끼움'],'선택지 넘침',st['선택지 넘침'],'시작 자리 이어받은 줄',st['이어받음']); return res
 if __name__=='__main__':
     os.makedirs(OUT,exist_ok=True); chapter(int(sys.argv[1]),sys.argv[2],sys.argv[3:])
