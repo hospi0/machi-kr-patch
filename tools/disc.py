@@ -9,8 +9,8 @@ def md5(p):
 def files(d,root):
     N={os.path.basename(p):open(p,'rb').read() for e in('GSF','SNB') for p in glob.glob(f'{root}/{d}/*.{e}')}
     for k in [k for k in N if k[-4:]=='.GSF']:      # 인물 이름 10장(이름마다 글자 하나)
-        g=[np.frombuffer(x[2],'u1').reshape(x[1],x[0]) for x in gsf.load(f'{root}/{d}/{k}')]; assert kfont.gsf_bytes(g)==N[k],('왕복 다름',k)
-        N[k]=kfont.gsf_bytes(nameplate.font(g)); assert len(N[k])<=245760
+        G=lambda p: [np.frombuffer(x[2],'u1').reshape(x[1],x[0]) for x in gsf.load(p)]; g=G(f'{root}/{d}/{k}'); assert kfont.gsf_bytes(g)==N[k],('왕복 다름',k)
+        N[k]=kfont.gsf_bytes(nameplate.font(g,G(f'work/orig{d}/{k}'))); assert len(N[k])<=245760
     b=labels.patch(open(f'work/orig{d}/0.BIN','rb').read()); o=labels.BASE-0x06004000; N['0.BIN']=nameplate.exe(b[:o]+nameplate.table(b[o:o+308])+b[o+308:])
     N['PE03.SUB']=nameplate.pe03(open(f'work/orig{d}/PE03.SUB','rb').read())
     N['PE16.SUB']=pe16.patch(open(f'work/orig{d}/PE16.SUB','rb').read(),json.load(open(f'{root}/2/K5.map.json',encoding='utf-8')))

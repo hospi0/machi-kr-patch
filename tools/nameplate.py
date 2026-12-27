@@ -1,9 +1,12 @@
-# 인물 이름 10개를 이름마다 글자 그림 한 장으로(판 폭: 선택 화면 104 = PE03.SUB, 책갈피 96 = 0.BIN). 글자 번호 0x34~0x3D(원본 소문자 칸, 대본·문구 어디에서도 안 씀)
+# 인물 이름 10개를 이름마다 글자 그림 한 장으로(판 폭: 선택 화면 104 = PE03.SUB, 책갈피 96 = 0.BIN). 글자 번호 = IDS. ★소문자 칸(0x34~)은 «Now Loading...»이 씀 — 한 번 넣었다가 로딩 글이 이름으로 나옴(12-27)
 # 까닭: 시작 자리가 한자 4~5글자 기준으로 코드에 박혀 있고, 찍는 함수는 판 폭을 넘으면 다음 줄로 밀어 써서 글자가 겹침(하스피 12-27)
 import sys,struct,functools,numpy as np; sys.path.insert(0,'tools')
 from PIL import Image,ImageDraw,ImageFont
 import labels,kfont
-ID0=0x34; W=95; X=4; TTF='C:/claude/utils/font/nanum-gothic/NanumGothicBold.ttf'
+IDS=[0x97,0x98,0x99,0x9A,0x9B,0xC7,3,4,5,6]; DOT=7; W=95; X=4; TTF='C:/claude/utils/font/nanum-gothic/NanumGothicBold.ttf'
+# 실행 파일이 직접 찍는 칸: ASCII 변환(0x06016080) A-Z a-z 0-9 ! # ( ) 빈칸 그 밖=1, 구석 표시 0xD9, 문구 KEEP, 범인 입력 단추
+SYS={1,2,8,0xB,0xF,0x4E,0x4F,0xD9,0xC5,0xC6,0xD0,0xD1,0xD2,*labels.KEEP.values(),*range(0x10,0x4E)}
+assert not (SYS|set(labels.FREE))&{*IDS,DOT} and len({*IDS,DOT})==11
 NAMES=[k for _,k in labels.L[:10]]
 @functools.lru_cache(None)
 def glyph(n,px=16,wid=W,Z=8):
@@ -18,7 +21,7 @@ def glyph(n,px=16,wid=W,Z=8):
     o=np.zeros((19,wid),np.uint8); y=(19-g.shape[0])//2; x=(wid-g.shape[1])//2; o[y:y+g.shape[0],x:x+g.shape[1]]=g; return o
 def table(t):
     """labels.table() 의 앞 10줄 → 글자 하나"""
-    return b''.join(bytes([ID0+i,0xFF]).ljust(11,b'\0') for i in range(10))+t[110:]
+    return b''.join(bytes([IDS[i],0xFF]).ljust(11,b'\0') for i in range(10))+t[110:]
 def _set(b,o,old,new): assert b[o:o+2]==bytes.fromhex(old),(hex(o),b[o:o+2].hex()); b[o:o+2]=bytes.fromhex(new)
 def pe03(b):
     b=bytearray(b); D=0x2FC000
@@ -28,8 +31,11 @@ def exe(b):
     b=bytearray(b); D=0x06004000
     for a in(0x600B378,0x600DAEE,0x600ED4E): _set(b,a-D,'E515','E513')                    # 책갈피 쪽 월 21→19, 일 57→54
     for a in(0x600B36E,0x600DAFC,0x600ED68): _set(b,a-D,'E539','E536')
+    _set(b,0x6016116-D,'00DD',f'00{DOT:02X}')      # 영문 문구의 마침표: 0xDD 는 본문 한글이 차지함(«...»이 «해해해»)
     return bytes(b)
-def font(gl):
-    """글자 그림 목록에 이름 10장을 넣음"""
-    for i,n in enumerate(NAMES): gl[ID0+i]=glyph(n)
+def font(gl,org):
+    """글자 그림 목록에 이름 10장과 원본 마침표를 넣음. org = 원본 글꼴 그림"""
+    for i,n in zip(IDS,NAMES): gl[i]=glyph(n)
+    gl[DOT]=org[0xDD]
+    for i in SYS: assert gl[i].shape==org[i].shape and (gl[i]==org[i]).all(),('실행 파일이 쓰는 칸이 바뀜',hex(i))
     return gl
