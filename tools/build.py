@@ -200,6 +200,8 @@ def _chapter(d,g,names,lig=False):
     if g=='K5':
         for c in pe16.CHARS:
             if (c,19) not in ID: ID[(c,19)]=next(one)      # 범인 이름 글자판
+    fz=f'data/idmap/{d}{g}.json'      # 배포한 뒤로는 글자 번호를 얼림(바뀌면 대본 전체가 밀려 책갈피가 어긋남). 새 글자만 맨 뒤에
+    if os.path.exists(fz): ID={(c,h):i for c,h,i in json.load(open(fz,encoding='utf-8'))}; one=iter(()); nx=max([0xEF]+list(ID.values()))+1
     for x,_ in cnt.most_common():
         if x in ID: continue
         i=next(one,None)
