@@ -30,7 +30,7 @@ def place(S,i,w):
     return max(16,min(302-w,round((x0+x1)/2-w/2)))
 def trans():
     tr={}
-    for p in glob.glob('data/ko/*.tsv'):
+    for p in glob.glob(os.environ.get('MACHI_KO','data/ko')+'/*.tsv'):
         f=os.path.basename(p); J=put.rd('data/jp/'+f)
         for i,k in put.rd(p).items(): tr[J[i]]=(k,f[:-4]+'.'+i)
     return tr
@@ -300,7 +300,12 @@ def _chapter(d,g,names,lig=False):
         res[nm]=len(b); print(nm,len(b),'원본',os.path.getsize(f'work/orig{d}/{nm}.SNB'))
     nv={i:k for k,i in ID.items()}; pair,mk=pagefix.pairer(nv,lambda c: c==' ' or ord(c) in CM and c!='　'); tot=collections.Counter()
     for nm in res:      # 팁에서 돌아갈 쪽·쪽 시작 짝수 자리(12-27 제보 7)
-        p=f'{OUT}/{nm}.SNB'; b,q=pagefix.fix(open(f'work/orig{d}/{nm}.SNB','rb').read(),open(p,'rb').read(),pair); open(p,'wb').write(b); res[nm]=len(b); tot.update(q)
+        p=f'{OUT}/{nm}.SNB'; b=open(p,'rb').read(); y=f'data/layout/{d}{nm}.SNB'      # data/layout = 배포한 판의 쪽 맞춤 전 대본(자리 기준)
+        if os.environ.get('MACHI_RAW'): open(y,'wb').write(b)
+        elif os.path.exists(y) and (lig or len(b)<=102944):      # 큰 편은 묶어 다시 만들 때만
+            b,pn=pagefix.pin(open(y,'rb').read(),b,pair)
+            if pn[0]: print('글 바뀐 쪽 크기 맞춤',nm,'쪽',pn[0],'채움',pn[1],'묶음',pn[2])
+        b,q=pagefix.fix(open(f'work/orig{d}/{nm}.SNB','rb').read(),b,pair); open(p,'wb').write(b); res[nm]=len(b); tot.update(q)
     assert max(res.values())<=102944 or not lig,res
     for k in mk:
         n=max(ID.values())+1 if max(ID.values())>=0xF0 else 0xF0; assert n==len(gl) and nv[n]==k; ID[k]=n

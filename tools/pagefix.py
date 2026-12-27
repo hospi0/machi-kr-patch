@@ -61,3 +61,42 @@ def pairer(nv,ok):
             n=max(max(nv),0xEF)+1 if not new else iv[new[-1]]+1; iv[k]=n; nv[n]=k; new.append(k)
         return iv[k] if iv[k]>0xEF else None      # 한 바이트 묶음은 2바이트가 줄어 안 씀
     return pair,new
+def pin(ref,b,pair):
+    """배포한 판(ref, 쪽 맞춤 전 바이트)과 견주어 글이 바뀐 쪽만 크기를 같게 함 → 뒤 글 자리가 안 밀려 게임 안 책갈피가 그대로 맞음(12-27 제보 10).
+    짧아졌으면 쪽 끝 명령 앞에 {0F}, 길어졌으면 그 쪽의 글자 둘을 한 칸 그림으로 묶음"""
+    import difflib
+    h,t,bad=asm.load(b); hr,r,_=asm.load(ref); assert not bad; TG=lambda h,t: {l for _,l in h if l is not None}|{l for x in t for _,l in x[2] if l is not None}; tg={l for _,l in h if l is not None}|{l for x in t for _,l in x[2] if l is not None}
+    def pages(t,g):      # 쪽 끝과 이동 도착점마다 끊음(도착점은 짝수 자리라 따로 채움이 듦)
+        P=[]; s=0
+        for i,x in enumerate(t):
+            if OP(x) in(8,0x13,0x20) or i==len(t)-1 or i+1 in g:
+                if P and all(x[0]=='nop' for x in t[s:i+1]): P[-1]=(P[-1][0],i+1)      # 채움만 있는 토막은 앞에 붙임
+                else: P.append((s,i+1))
+                s=i+1
+        return P
+    lk=lambda t,g: [tuple((x[0],x[1] if not x[2] else len(x[1])) for x in t[a:e]) for a,e in pages(t,g)]
+    gr=TG(hr,r); A,B=pages(r,gr),pages(t,tg); ed={}; st=[0,0,0]; sz=lambda t,a,e: sum(size(x) for x in t[a:e])
+    for k,a0,a1,b0,b1 in difflib.SequenceMatcher(None,lk(r,gr),lk(t,tg),autojunk=False).get_opcodes():
+        if k=='equal': continue
+        assert a1>a0 and b1>b0; n=min(a1-a0,b1-b0); G=[((a0+q,a0+q+1),(b0+q,b0+q+1)) for q in range(n-1)]+[((a0+n-1,a1),(b0+n-1,b1))]
+        for (x0,x1),(y0,y1) in G:
+            s0,e0=B[y0][0],B[y1-1][1]; d=sz(t,s0,e0)-sz(r,A[x0][0],A[x1-1][1]); st[0]+=d!=0
+            z=e0-1
+            while z>s0 and t[z][0]=='nop': z-=1
+            end=lambda n: ed.__setitem__(z,[NOP]*n+ed.get(z,[t[z]]) if OP(t[z]) in(8,0x13,0x20) else ed.get(z,[t[z]])+[NOP]*n)
+            for i in range(e0-1,s0,-1):
+                if d>0 and t[i][0]=='nop' and i not in tg: ed[i]=[]; d-=1
+            if d<0: end(-d); st[1]-=d; d=0
+            while d>0:
+                c=[]
+                for i in range(s0,e0-2):
+                    if i in ed or i+1 in ed or i+1 in tg or not t[i][0]==t[i+1][0]=='t': continue
+                    v=size(t[i])+size(t[i+1])-2
+                    if 0<v<=d+1 and pair(t[i][1],t[i+1][1],False) is not None: c.append((v<=d,pair(t[i][1],t[i+1][1],False)>0,v,-i))
+                assert c,('묶을 글자 모자람',s0,d); _,_,v,i=max(c); i=-i; ed[i]=[('t',pair(t[i][1],t[i+1][1],True),[],None)]; ed[i+1]=[]; d-=v; st[2]+=1
+            if d==-1: end(1)
+    mp=[]; out=[]
+    for i,x in enumerate(t): mp.append(len(out)); out+=ed.get(i,[x])
+    mp.append(len(out)); lab=lambda l: None if l is None else mp[l]
+    n=asm.save([(v,lab(l)) for v,l in h],[(k,a,[(s,lab(l)) for s,l in q],o) for k,a,q,o in out]); assert not asm.load(n)[2] and len(n)==len(ref),(len(n),len(ref))
+    return n,st
