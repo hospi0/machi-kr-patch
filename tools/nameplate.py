@@ -3,10 +3,10 @@
 import sys,struct,functools,numpy as np; sys.path.insert(0,'tools')
 from PIL import Image,ImageDraw,ImageFont
 import labels,kfont
-IDS=[0x97,0x98,0x99,0x9A,0x9B,0xC7,3,4,5,6]; DOT=7; MARK=9; W=95; X=4; TTF='C:/claude/utils/font/nanum-gothic/NanumGothicBold.ttf'
+IDS=[0x97,0x98,0x99,0x9A,0x9B,0xC7,3,4,5,6]; DOT=7; MARK=9; NOW=10; W=95; X=4; TTF='C:/claude/utils/font/nanum-gothic/NanumGothicBold.ttf'
 # 실행 파일이 직접 찍는 칸: ASCII 변환(0x06016080) A-Z a-z 0-9 ! # ( ) 빈칸 그 밖=1, 구석 표시 0xD9, 문구 KEEP, 범인 입력 단추
 SYS={1,2,8,0xB,0xF,0x4E,0x4F,0xD9,0xC5,0xC6,0xD0,0xD1,0xD2,*labels.KEEP.values(),*range(0x10,0x4E)}
-assert not (SYS|set(labels.FREE))&{*IDS,DOT,MARK} and len({*IDS,DOT,MARK})==12
+assert not (SYS|set(labels.FREE))&{*IDS,DOT,MARK,NOW} and len({*IDS,DOT,MARK,NOW})==13
 NAMES=[k for _,k in labels.L[:10]]
 @functools.lru_cache(None)
 def glyph(n,px=16,wid=W,Z=8):
@@ -29,7 +29,7 @@ def tight(w):
     return o
 def table(t):
     """labels.table() 의 앞 10줄 → 글자 하나"""
-    return b''.join(bytes([IDS[i],0xFF]).ljust(11,b'\0') for i in range(10))+t[110:275]+bytes([MARK,0xFF]).ljust(11,b'\0')+t[286:]      # 25 = «책갈피»(뒤에 번호)
+    return b''.join(bytes([IDS[i],0xFF]).ljust(11,b'\0') for i in range(10))+t[110:264]+bytes([NOW,0xFF]).ljust(11,b'\0')+bytes([MARK,0xFF]).ljust(11,b'\0')+t[286:]      # 25 = «책갈피»(뒤에 번호)
 def _set(b,o,old,new): assert b[o:o+2]==bytes.fromhex(old),(hex(o),b[o:o+2].hex()); b[o:o+2]=bytes.fromhex(new)
 def pe03(b):
     b=bytearray(b); D=0x2FC000
@@ -39,8 +39,10 @@ def exe(b):
     b=bytearray(b); D=0x06004000
     for a in(0x600B378,0x600DAEE,0x600ED4E): _set(b,a-D,'E515','E513')                    # 책갈피 쪽 월 21→19, 일 57→54
     for a in(0x600B36E,0x600DAFC,0x600ED68): _set(b,a-D,'E539','E536')
+    for y,x in((0x600B47C,0x600B482),(0x600BAB8,0x600BABE),(0x600D370,0x600D372),(0x600D5B0,0x600D5B2),(0x600DA62,0x600DA64)): _set(b,y-D,'E606','E603'); _set(b,x-D,'E505','E50D')      # «현재 시각»(24번): 이름(y 3)보다 3점 낮고 붙어 있던 것 → 같은 높이, x 5→13(오른쪽 끝은 그대로, 12-27 제보 9)
     _set(b,0x6016116-D,'00DD',f'00{DOT:02X}')      # 영문 문구의 마침표: 0xDD 는 본문 한글이 차지함(«...»이 «해해해»)
     _set(b,0x600D986-D,'E506','E505'); _set(b,0x600D994-D,'E52F','E533')      # 책갈피 글 6→5, 번호 47→51(글이 38→45점이라 겹쳤음, 12-27 제보)
+    _set(b,0x6015DF6-D,'84D4','84DA')      # 줄 접는 한도 291→303: 원본은 부호(번호 16 이하)만 291 뒤에 매달리는데 한글판 부호는 번호가 커서 마침표 하나가 다음 줄로 밀림(12-27 제보 8)
     b[0x6015EEC-D:0x6015F3C-D]=newline(bytes(b[0x6015EEC-D:0x6015F3C-D]))
     return bytes(b)
 def newline(old):
@@ -59,6 +61,6 @@ def newline(old):
 def font(gl,org):
     """글자 그림 목록에 이름 10장과 원본 마침표를 넣음. org = 원본 글꼴 그림"""
     for i,n in zip(IDS,NAMES): gl[i]=glyph(n)
-    gl[DOT]=org[0xDD]; gl[MARK]=tight('책갈피')      # 번호와 아랫줄 맞춤
+    gl[DOT]=org[0xDD]; gl[MARK]=tight('책갈피'); gl[NOW]=tight('현재 시각')      # 번호와 아랫줄 맞춤
     for i in SYS: assert gl[i].shape==org[i].shape and (gl[i]==org[i]).all(),('실행 파일이 쓰는 칸이 바뀜',hex(i))
     return gl

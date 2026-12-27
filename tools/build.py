@@ -34,6 +34,10 @@ def trans():
         f=os.path.basename(p); J=put.rd('data/jp/'+f)
         for i,k in put.rd(p).items(): tr[J[i]]=(k,f[:-4]+'.'+i)
     return tr
+CUTS=json.load(open('data/cuts.json',encoding='utf-8'))      # 앞 토막(이동 08·0A)과 한 화면으로 이어져 10줄이 되는 쪽: 이 글 앞에서 쪽을 나눔(work/flow.py 로 찾음)
+def forced(k,key):
+    if key not in CUTS: return None
+    q=k.index('/'+CUTS[key]); return [k[:q],k[q+1:]]
 def cutof(k,key):
     c=CH.get(key)
     if c is None: return 0
@@ -182,7 +186,7 @@ def _chapter(d,g,names,lig=False):
         t0,f,cm,pg=U.pages(d,nm); assert [x[:2] for x in t0]==[x[:2] for x in t]
         P=[]; S=starts(t,f); mv={}
         for a,b in pg:
-            s,cmds,hs=U.show(t,f,cm,a,b); k,key=tr[s]; cut=cutof(k,key); sp=check.split(k,cut,hs) or [k]      # 나눌 자리 없음 = 원문부터 화면보다 긴 연출 쪽(recheck 가 걸러 둠)
+            s,cmds,hs=U.show(t,f,cm,a,b); k,key=tr[s]; cut=cutof(k,key); sp=forced(k,key) or check.split(k,cut,hs) or [k]      # 나눌 자리 없음 = 원문부터 화면보다 긴 연출 쪽(recheck 가 걸러 둠)
             seq=[]; n=0; m0=0; x0=None; i=a-1
             cv=[(t[i_][0][1],t[i_][1],i_) if isinstance(t[i_][0],tuple) else (0,b'',i_) for i_ in cmds]
             while i>=0 and t[i][0]!='t' and not(isinstance(t[i][0],tuple) and t[i][0][1] in(0x14,0x20)):
@@ -190,7 +194,7 @@ def _chapter(d,g,names,lig=False):
                     if t[i][0][1]==0x1E and x0 is None and i in S: x0=i
                 i-=1
             for q,x in enumerate(sp):
-                seq+=(['P'] if q else [])+lay(x,hs[n:],cut if q==0 else 0,x0 if q==0 else None,S,mv,cv[m0:]); n+=x.count('<'); m0+=x.count('@')+x.count('['); st['이어받음']+=sum(isinstance(z,tuple) and z[0]=='X' for z in seq[-len(seq):]) if q==len(sp)-1 else 0; st['나눔']+=q>0
+                seq+=(['Q' if key in CUTS else 'P'] if q else [])+lay(x,hs[n:],cut if q==0 else 0,x0 if q==0 else None,S,mv,cv[m0:]); n+=x.count('<'); m0+=x.count('@')+x.count('['); st['이어받음']+=sum(isinstance(z,tuple) and z[0]=='X' for z in seq[-len(seq):]) if q==len(sp)-1 else 0; st['나눔']+=q>0
             if lig: seq=merge(seq)
             cnt.update((x[1],x[2]) for x in seq if isinstance(x,tuple) and x[0]=='t'); P.append((a,b,seq,cmds))
         for i,v in mv.items(): t[i]=(t[i][0],v.to_bytes(2,'big'),t[i][2],t[i][3])
@@ -235,6 +239,7 @@ def _chapter(d,g,names,lig=False):
                 elif x=='|': new.append(T(0x1B))
                 elif x in '_W': new.append(T(0x14))
                 elif x=='P': new.append(T(0x20))
+                elif x=='Q': new+=[T(0x20)]+[('nop',b'',[],None)]*2      # 뒤 글 자리가 밀리지 않게(책갈피) 채움
                 elif x==']': new.append(T(6))
                 else: new.append(t[next(ci)])
             assert next(ci,None) is None,(nm,a); pos=b
